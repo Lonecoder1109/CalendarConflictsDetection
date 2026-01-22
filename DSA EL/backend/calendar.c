@@ -17,9 +17,27 @@ Calendar* calendar_create() {
 
 // Add event - O(log n) total
 int calendar_add_event(Calendar* cal, const char* title, const char* desc,
-                       time_t start, time_t end, int priority) {
+                       time_t start, time_t end, int priority, int type, const char* subtype) {
     if (start >= end) return -1;
     
+    // Check daily limit (7 events)
+    struct tm tm_copy;
+    struct tm *tm_info = localtime(&start);
+    if (tm_info) tm_copy = *tm_info;
+    else return -1;
+
+    tm_copy.tm_hour = 0; tm_copy.tm_min = 0; tm_copy.tm_sec = 0;
+    time_t day_start = mktime(&tm_copy);
+    
+    tm_copy.tm_hour = 23; tm_copy.tm_min = 59; tm_copy.tm_sec = 59;
+    time_t day_end = mktime(&tm_copy);
+
+    int count = 0;
+    Event* day_events = avl_tree_get_range(cal->avl_tree, day_start, day_end, &count);
+    if (day_events) free(day_events);
+
+    if (count >= 7) return -2; // Daily limit reached
+
     // Create event
     Event event;
     event.id = cal->next_event_id++;
@@ -30,6 +48,9 @@ int calendar_add_event(Calendar* cal, const char* title, const char* desc,
     event.start_time = start;
     event.end_time = end;
     event.priority = priority;
+    event.type = type;
+    strncpy(event.subtype, subtype, sizeof(event.subtype) - 1);
+    event.subtype[sizeof(event.subtype) - 1] = '\0';
     
     // Add to all data structures
     interval_tree_insert(cal->interval_tree, &event);
@@ -68,10 +89,40 @@ int calendar_delete_event(Calendar* cal, int event_id) {
 
 // Modify event - O(log n)
 int calendar_modify_event(Calendar* cal, int event_id, const char* title,
-                          const char* desc, time_t start, time_t end, int priority) {
+                          const char* desc, time_t start, time_t end, int priority, int type, const char* subtype) {
     Event* old_event = hashmap_get(cal->hashmap, event_id);
     if (!old_event) return 0;
     if (start >= end) return 0;
+
+    // Check daily limit for the NEW date
+    struct tm tm_copy;
+    struct tm *tm_info = localtime(&start);
+    if (tm_info) tm_copy = *tm_info;
+    else return 0;
+
+    tm_copy.tm_hour = 0; tm_copy.tm_min = 0; tm_copy.tm_sec = 0;
+    time_t day_start = mktime(&tm_copy);
+    
+    tm_copy.tm_hour = 23; tm_copy.tm_min = 59; tm_copy.tm_sec = 59;
+    time_t day_end = mktime(&tm_copy);
+
+    int count = 0;
+    Event* day_events = avl_tree_get_range(cal->avl_tree, day_start, day_end, &count);
+    
+    int self_in_day = 0;
+    for (int i = 0; i < count; i++) {
+        if (day_events[i].id == event_id) {
+            self_in_day = 1;
+            break;
+        }
+    }
+    if (day_events) free(day_events);
+
+    // If moving to a day that has 7 events, and successfuly moving in (not already there), block it.
+    // If we are already there, count includes us, so 7 is ok (we stay).
+    // If not there, count is others. If count >= 7, we can't add another.
+    if (!self_in_day && count >= 7) return -2;
+
     
     // Save old state for undo
     Operation op;
@@ -88,6 +139,9 @@ int calendar_modify_event(Calendar* cal, int event_id, const char* title,
     new_event.start_time = start;
     new_event.end_time = end;
     new_event.priority = priority;
+    new_event.type = type;
+    strncpy(new_event.subtype, subtype, sizeof(new_event.subtype) - 1);
+    new_event.subtype[sizeof(new_event.subtype) - 1] = '\0';
     
     event_copy(&op.event, &new_event);
     stack_push(cal->undo_stack, &op);

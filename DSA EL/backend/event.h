@@ -11,6 +11,9 @@ typedef struct Event {
     time_t start_time;         // Start timestamp (Unix epoch)
     time_t end_time;           // End timestamp (Unix epoch)
     int priority;              // Priority level (1-5)
+    int type;                  // 0=Patient, 1=Break, 2=Meeting
+    char subtype[32];          // For Break: Breakfast, Lunch, Dinner; or Patient Name
+} Event;
 } Event;
 
 // Operation types for undo functionality
